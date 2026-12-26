@@ -1,0 +1,16 @@
+# VM disks, SSH key and SSH config
+lab/.state/
+
+# Personal notes and practice exam material
+CLAUDE.local.md
+.claude/
+test-exams/
+
+# Your own answers while practising
+/*.yml
+/*.yaml
+/lab/*.yml
+/lab/*.yaml
+
+*.swp
+*.bak
