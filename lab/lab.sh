@@ -6,7 +6,7 @@ set -euo pipefail
 K8S_VERSION=1.37.4
 CALICO_VERSION=v3.33.1
 FALCO_VERSION=0.45.2
-# Installed by the setup of tasks 5, 6 and 7 when first needed.
+# Installed by the setup of tasks 5, 6, 7, 14 and 15 when first needed.
 COSIGN_VERSION=v3.1.7
 ISTIO_VERSION=1.32.2
 GATEKEEPER_VERSION=v3.24.0
@@ -218,7 +218,7 @@ need_up() { # [node...]
 }
 
 run_task() { # setup|check  number
-  [[ ${2:-} =~ ^([1-9]|1[0-3])$ ]] || { echo "Give a task number from 1 to 13" >&2; exit 1; }
+  [[ ${2:-} =~ ^([1-9]|1[0-7])$ ]] || { echo "Give a task number from 1 to 17" >&2; exit 1; }
   local cp=cks-cp
   if [[ $2 == 12 ]]; then
     cp=$CILIUM_NODE

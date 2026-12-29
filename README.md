@@ -1,6 +1,6 @@
 # CKS practice lab
 
-A local Kubernetes cluster with 13 hands-on tasks for the Certified Kubernetes Security Specialist (CKS) exam. A script creates the VMs, sets up each task and marks your answers.
+A local Kubernetes cluster with 17 hands-on tasks for the Certified Kubernetes Security Specialist (CKS) exam. A script creates the VMs, sets up each task and marks your answers.
 
 ## Tasks
 
@@ -19,6 +19,10 @@ A local Kubernetes cluster with 13 hands-on tasks for the Certified Kubernetes S
 | 11 | Seccomp: block system calls |
 | 12 | Cilium: restrict access to a metadata server |
 | 13 | Falco: write two rules and record the alerts |
+| 14 | OPA Gatekeeper: require labels |
+| 15 | OPA Gatekeeper: repair a policy |
+| 16 | Host firewall with ufw |
+| 17 | AppArmor: write a profile and use it |
 
 ## Requirements
 
@@ -85,7 +89,8 @@ The first `./lab.sh task 12` creates `cks-cilium`, which takes about 10 minutes.
 Good to know:
 
 - Tasks 3, 4, 9 and 13 share one Falco installation. Setting up any of them resets your Falco rules.
-- The first setup of tasks 5, 6 and 7 downloads the tool it needs.
+- The first setup of tasks 5, 6 and 7 downloads the tool it needs. Tasks 14 and 15 use Gatekeeper too, like task 7.
+- Task 16 turns on a firewall on `cks-cp`. If you lock yourself out of SSH, the lab turns it off again after about two minutes.
 - Without the options given in task 5, Cosign may publish your signature in Sigstore's public transparency log.
 - Software versions and memory sizes are set at the top of [lab/lab.sh](lab/lab.sh).
 

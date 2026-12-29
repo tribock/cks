@@ -12,7 +12,9 @@ Work on `cks-cp` as user `candidate`. `kubectl` (alias `k`) works there. Use `ss
 
 Tasks 3, 4, 9 and 13 share one Falco installation, so setting up any of them resets your Falco rules.
 
-The first setup of tasks 5, 6 and 7 downloads the tool it needs.
+The first setup of tasks 5, 6 and 7 downloads the tool it needs. Tasks 7, 14 and 15 share one Gatekeeper installation, but do not affect each other.
+
+Task 16 turns on a firewall on `cks-cp`. It stays on when you go on to other tasks; `sudo ufw disable` on `cks-cp` turns it off.
 
 Task 12 runs on a cluster of its own, because the main one does not use Cilium. The first `./lab.sh task 12` creates the VM `cks-cilium` (3 GB of memory, about 10 minutes). Work there with `./lab.sh ssh cks-cilium`. To free the memory again, delete only this VM with `./lab.sh destroy-cilium`.
 
@@ -201,3 +203,64 @@ Falco runs as a systemd service on `cks-node1`. Several Deployments run in Names
 2. Run Falco with both rules for at least 30 seconds and save the alerts to `/opt/course/13/logs` on `cks-cp`.
 
 Do not edit `/etc/falco/falco_rules.yaml`. Falco adds fields to the end of each alert by itself. Leave them there.
+
+## Task 14: OPA Gatekeeper, require labels
+
+Quick Reference: https://open-policy-agent.github.io/gatekeeper/website/docs/howto/ and https://open-policy-agent.github.io/gatekeeper/website/docs/violations/
+
+Gatekeeper is installed in the cluster. Five Deployments run in Namespace `payroll`. The new policy must not break them, so introduce it in steps.
+
+1. Create a ConstraintTemplate `k8sworkloadlabels` for the kind `K8sWorkloadLabels`. It takes a parameter `labels`, a list of strings. It must report an object that lacks one or more of these labels in its own metadata. The message must name the missing labels, and only those.
+2. Create a constraint `payroll-labels` of that kind. It applies to Deployments in Namespace `payroll` only and requires the labels `team` and `cost-center`. For now, it must only record violations and not reject anything.
+3. Write the names of all existing Deployments that violate the policy to `/opt/course/14/violations.txt` on `cks-cp`, one per line.
+4. Give these Deployments the missing labels, with the values `team=people` and `cost-center=cc-100`. Keep their other labels.
+5. Change the constraint so that it rejects violations.
+6. Try to create a Deployment `ghost` without these labels in Namespace `payroll`. Save the error message to `/opt/course/14/rejection.txt` on `cks-cp`.
+
+## Task 15: OPA Gatekeeper, repair a policy
+
+Quick Reference: https://open-policy-agent.github.io/gatekeeper/website/docs/howto/
+
+A colleague wrote the ConstraintTemplate `k8sfixedtags` and the constraint `fixed-tags-depot`. Both are active in the cluster, and their manifests are in `/opt/course/15` on `cks-cp`. The policy does not reject anything.
+
+1. Repair the template and the constraint, and keep their names. In Namespace `depot`, the policy must reject every Pod in which any container or init container uses an image
+   - with the tag `latest`, or
+   - without a tag, such as `busybox`
+
+   Images with another tag or with a digest (`busybox@sha256:...`) must stay allowed. Other Namespaces must not be affected.
+2. Try to create a Pod `stray` with image `busybox` in Namespace `depot`. Save the error message to `/opt/course/15/rejection.txt` on `cks-cp`.
+3. Deployment `courier` in Namespace `depot` violates the policy. Change its image to `busybox:1.37`. Both replicas must be running with the new image.
+
+## Task 16: Host firewall with ufw
+
+A port scan of the node `cks-cp` found services that must not be reachable from outside the internal network. The node has no active firewall rules.
+
+Do all of this on `cks-cp`:
+
+1. Set the default policy of `ufw` to deny incoming and allow outgoing traffic.
+2. Allow incoming SSH connections on port 22 from any source.
+3. Allow incoming traffic on port 6443 (Kubernetes API server) only from the subnet `10.0.0.0/8`.
+4. Allow incoming traffic on port 10250 (kubelet) only from the subnet `10.0.0.0/8`.
+5. Deny all other incoming traffic.
+6. Enable `ufw`, if it is not enabled yet. Do not lose your SSH access.
+7. Save the current status of the `ufw` rules to `/opt/metro/reports/ufw-status.txt`.
+
+The cluster must keep working. If you lock yourself out, wait two minutes: the lab turns `ufw` off again when no rule allows SSH. The exam does not do this for you.
+
+## Task 17: AppArmor, write a profile and use it
+
+The web server of the front desk needs to run with fewer rights. There is no AppArmor profile for it yet.
+
+1. On node `cks-node1`, create an AppArmor profile named `frontdesk-guard` in `/etc/apparmor.d`. It must
+   - deny writing to any file below `/var/cache` and below `/etc/nginx`
+   - deny reading `/etc/shadow`
+   - record both kinds of denial in the kernel log
+   - allow everything else, including network access
+2. Load the profile on `cks-node1` in enforce mode. It must still be there after a reboot.
+3. Add the label `hardening=apparmor` to node `cks-node1`.
+4. Create a Deployment `frontdesk` in Namespace `default` with
+   - one replica
+   - a single container `web` with image `nginx:1.28`
+   - a node selector for the label `hardening=apparmor`
+   - the profile enabled for the container only, not for the whole Pod
+5. The Pod may not run properly with this profile. Do not repair it. Write its logs to `/opt/course/17/logs` on `cks-cp`, so that another team can work on the application.

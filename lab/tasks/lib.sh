@@ -12,3 +12,17 @@ profile_mode() { $N1 "sudo aa-status --json" | jq -r --arg p "$1" '.profiles[$p]
 falco_reset() { $N1 "test -f /opt/lab/falco.yaml.orig || sudo cp /etc/falco/falco.yaml /opt/lab/falco.yaml.orig; sudo cp /opt/lab/falco.yaml.orig /etc/falco/falco.yaml; sudo cp /opt/lab/falco_rules.local.yaml.orig /etc/falco/falco_rules.local.yaml; sudo rm -f /etc/falco/rules.d/platform.yaml; date '+%F %T' | sudo tee /opt/lab/start >/dev/null; sudo systemctl reset-failed falco-modern-bpf 2>/dev/null; sudo systemctl restart falco-modern-bpf"; }
 falco_log() { $N1 'sudo journalctl -u falco-modern-bpf -o cat --no-pager --since "$(cat /opt/lab/start)"'; }
 die()  { echo "$1" >&2; exit 1; }
+# Installs Gatekeeper on first use. Shared by tasks 7, 14 and 15.
+gatekeeper_up() {
+  local f d
+  if ! kubectl -n gatekeeper-system rollout status deploy/gatekeeper-controller-manager --timeout=5s >/dev/null 2>&1; then
+    echo "Installing Gatekeeper $GATEKEEPER_VERSION; this takes a minute"
+    f=$(mktemp)
+    curl -fsSL --retry 3 -o "$f" "https://raw.githubusercontent.com/open-policy-agent/gatekeeper/$GATEKEEPER_VERSION/deploy/gatekeeper.yaml" || die "Could not download Gatekeeper"
+    # One replica is enough here and saves memory.
+    sed -i 's/^  replicas: 3$/  replicas: 1/' "$f"
+    kubectl apply --server-side -f "$f" >/dev/null || die "Could not install Gatekeeper"
+    rm -f "$f"
+    for d in gatekeeper-controller-manager gatekeeper-audit; do kubectl -n gatekeeper-system rollout status deploy/$d --timeout=240s || die "Gatekeeper did not start"; done
+  fi
+}

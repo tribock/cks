@@ -590,3 +590,246 @@ grep -c signal_sent /opt/course/13/logs
 - `%evt.arg.<name>` is an argument of the system call. `sudo falco --list-events | grep kill` shows the names.
 - Falco writes priority `INFO` as `Informational` in the log.
 - Some exam machines have no Falco service. There you run it yourself: `sudo timeout 35 falco > <file>`.
+
+## Task 14
+
+```yaml
+apiVersion: templates.gatekeeper.sh/v1
+kind: ConstraintTemplate
+metadata:
+  name: k8sworkloadlabels
+spec:
+  crd:
+    spec:
+      names:
+        kind: K8sWorkloadLabels
+      validation:
+        openAPIV3Schema:
+          type: object
+          properties:
+            labels:
+              type: array
+              items:
+                type: string
+  targets:
+  - target: admission.k8s.gatekeeper.sh
+    rego: |
+      package k8sworkloadlabels
+
+      violation[{"msg": msg}] {
+        provided := {l | input.review.object.metadata.labels[l]}
+        required := {l | l := input.parameters.labels[_]}
+        missing := required - provided
+        count(missing) > 0
+        msg := sprintf("missing labels: %v", [missing])
+      }
+```
+
+```yaml
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sWorkloadLabels
+metadata:
+  name: payroll-labels
+spec:
+  enforcementAction: dryrun       # record only; step 5 changes it to deny
+  match:
+    kinds:
+    - apiGroups: ["apps"]         # Deployments are not in the core group ""
+      kinds: ["Deployment"]
+    namespaces: ["payroll"]
+  parameters:
+    labels: ["team", "cost-center"]
+```
+
+```bash
+k describe k8sworkloadlabels payroll-labels      # wait up to a minute for "Total Violations"
+k get k8sworkloadlabels payroll-labels -o jsonpath='{range .status.violations[*]}{.name}{"\n"}{end}' > /opt/course/14/violations.txt
+cat /opt/course/14/violations.txt                # archive, bonus, expenses
+
+for d in $(cat /opt/course/14/violations.txt); do
+  k -n payroll label deploy $d team=people cost-center=cc-100 --overwrite
+done
+
+k edit k8sworkloadlabels payroll-labels          # enforcementAction: deny
+k -n payroll create deploy ghost --image=nginx:1.28 2> /opt/course/14/rejection.txt
+cat /opt/course/14/rejection.txt
+```
+
+**Remember**
+- The [Gatekeeper how-to](https://open-policy-agent.github.io/gatekeeper/website/docs/howto/) contains nearly this template. Copy it and change the names.
+- `{l | ...}` builds a set, and `required - provided` is what is missing. An object without any labels gives an empty set, not an error.
+- `enforcementAction` is `deny` by default. `dryrun` only records violations, `warn` also shows a warning to the user.
+- Gatekeeper checks new objects at once. Existing objects are checked by the audit about once a minute, and the result is in the `status` of the constraint. Violations of existing objects are listed with `deny` too, but nothing is deleted.
+- Save the violations before you repair the Deployments. The next audit removes them from the status.
+- `k label deploy` changes the labels of the Deployment. The labels in `spec.template` belong to its Pods.
+
+## Task 15
+
+There are five faults:
+
+| Where | Fault | Repair |
+|---|---|---|
+| Constraint | `enforcementAction: warn` only shows a warning | `deny`, or delete the line |
+| Constraint | Pods are not in the API group `apps`, so nothing matches | `apiGroups: [""]` |
+| Template | `containers[0]` is only the first container | `containers[_]` |
+| Template | init containers are not checked | a second rule for `initContainers` |
+| Template | an image without a tag is not recognised | a second rule `floating` |
+
+```yaml
+    rego: |
+      package k8sfixedtags
+
+      violation[{"msg": msg}] {
+        all_containers[c]
+        floating(c.image)
+        msg := sprintf("container %v: image %v has no fixed tag", [c.name, c.image])
+      }
+
+      all_containers[c] { c := input.review.object.spec.containers[_] }
+      all_containers[c] { c := input.review.object.spec.initContainers[_] }
+
+      floating(image) { endswith(image, ":latest") }
+      floating(image) { not contains(image, ":") }
+```
+
+```yaml
+spec:
+  enforcementAction: deny
+  match:
+    kinds:
+    - apiGroups: [""]
+      kinds: ["Pod"]
+    namespaces: ["depot"]
+```
+
+```bash
+k apply -f /opt/course/15/template.yaml -f /opt/course/15/constraint.yaml
+k -n depot run stray --image=busybox 2> /opt/course/15/rejection.txt     # after a few seconds
+cat /opt/course/15/rejection.txt
+
+k -n depot set image deploy/courier busybox=busybox:1.37
+k -n depot rollout status deploy/courier
+```
+
+**Remember**
+- If a policy does nothing, check in this order: `enforcementAction`, `match`, errors in the status of the template, then the Rego.
+- `k api-resources | grep -i pod` shows the API group. An empty group is written as `""`.
+- `[_]` means "any element", `[0]` only the first.
+- Two rules with the same name mean "or". Lines inside one rule mean "and".
+- `not contains(image, ":")` also allows digests, because `@sha256:` contains a colon. It misses `registry.local:5000/app`, where the colon belongs to the port. To cover that too, look only at the part after the last `/`:
+
+  ```
+  floating(image) {
+    parts := split(image, "/")
+    not contains(parts[count(parts) - 1], ":")
+  }
+  ```
+- The policy checks Pods, not Deployments. A Deployment with a forbidden image is created, but its ReplicaSet cannot create Pods. `k -n depot get events` shows the reason.
+
+## Task 16
+
+```bash
+sudo ss -tlnp                                    # what is listening?
+sudo ufw status verbose
+
+sudo ufw default deny incoming
+sudo ufw default allow outgoing
+sudo ufw allow 22/tcp                            # before you enable ufw
+sudo ufw allow from 10.0.0.0/8 to any port 6443 proto tcp
+sudo ufw allow from 10.0.0.0/8 to any port 10250 proto tcp
+sudo ufw enable                                  # confirm with y
+
+sudo ufw status verbose
+sudo ufw status > /opt/metro/reports/ufw-status.txt
+cat /opt/metro/reports/ufw-status.txt
+k get nodes
+```
+
+**Remember**
+- Allow SSH before `ufw enable`. The connection you have open may survive, but you cannot open a new one.
+- `ufw show added` lists the rules while ufw is still inactive; `ufw status` shows them only when it is active.
+- The default policy covers "deny all other incoming traffic". No extra rule is needed.
+- `ufw allow 6443` opens the port to everybody. To limit the source, use the long form `from ... to any port ...`.
+- ufw uses the first rule that matches. A `deny` placed above an `allow` wins, and a wide `allow` makes a narrower one useless. Delete a rule with `sudo ufw status numbered` and `sudo ufw delete <number>`.
+- Save the status last, after all changes.
+- `man ufw` has examples for all of this.
+
+## Task 17
+
+```bash
+ssh cks-node1
+sudo vim /etc/apparmor.d/frontdesk-guard
+```
+
+```
+#include <tunables/global>
+
+profile frontdesk-guard flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  file,
+  network,
+  capability,
+  signal,
+
+  audit deny /var/cache/** w,
+  audit deny /etc/nginx/** w,
+  audit deny /etc/shadow r,
+}
+```
+
+```bash
+sudo apparmor_parser -r /etc/apparmor.d/frontdesk-guard
+sudo aa-status | grep frontdesk
+exit
+
+k label node cks-node1 hardening=apparmor
+k create deploy frontdesk --image=nginx:1.28 --dry-run=client -o yaml > frontdesk.yaml
+vim frontdesk.yaml
+k apply -f frontdesk.yaml
+```
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontdesk
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontdesk
+  template:
+    metadata:
+      labels:
+        app: frontdesk
+    spec:
+      nodeSelector:
+        hardening: apparmor
+      containers:
+      - name: web                  # "k create deploy" calls it nginx
+        image: nginx:1.28
+        securityContext:           # container level
+          appArmorProfile:
+            type: Localhost
+            localhostProfile: frontdesk-guard
+```
+
+```bash
+k get pods -l app=frontdesk        # Error or CrashLoopBackOff is expected
+k logs deploy/frontdesk > /opt/course/17/logs
+cat /opt/course/17/logs            # sed: couldn't open temporary file /etc/nginx/conf.d/...: Permission denied
+```
+
+**Remember**
+- The [Kubernetes tutorial](https://kubernetes.io/docs/tutorials/security/apparmor/) has a small profile to copy. On the node, `ls /etc/apparmor.d` shows more examples.
+- Start with what is allowed (`file,` allows all file access), then add the `deny` rules. `deny` wins, whatever the order.
+- AppArmor blocks everything that no rule allows. Without `network,` or `capability,` the container fails for another reason than the task intends. Without `signal,` it cannot be stopped, and its Pod hangs in `Terminating`.
+- `deny` alone blocks without a log entry. "Record" in the task means `audit deny`.
+- `/var/cache/**` includes subdirectories, `/var/cache/*` does not.
+- Every rule ends with a comma. `sudo apparmor_parser -Q <file>` checks the syntax without loading the profile.
+- `localhostProfile` is the name behind `profile`, not the path of the file.
+- If the container was never created, `k logs` is empty. Then read `k describe pod`: usually the profile is not loaded on that node, or its name is misspelled.
+- A crashed container still has logs. If they are empty because it is just restarting, use `k logs <pod> --previous`.
+- The denials are in `sudo journalctl -k | grep DENIED` on `cks-node1`.
